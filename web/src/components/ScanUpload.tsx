@@ -71,12 +71,9 @@ export function ScanUpload({ result, regions, genes, onResult, onSelect }: {
           <p>Pattern similarity: {Object.entries(result.similarity).map(([key, value]) => `${SIM_LABEL[key] ?? key} ${value.toFixed(2)}`).join(' · ')}. Regions more than 2 SD below controls: {(result.share_regions_below_2sd * 100).toFixed(1)}%.</p>
           {result.adjusted_for && result.adjusted_for.length > 0 && <p>Adjusted for: {result.adjusted_for.join(' and ')}.</p>}
           <div style={{ border: '1px solid #2c3a3e', padding: '8px 12px', margin: '8px 0' }}>
-            <strong>Rough chance estimates (not a diagnosis)</strong>
-            {result.classifier
-              ? <p>Parkinson’s: <strong style={{ fontSize: '1.3em' }}>{Math.round(result.classifier.probability_patient_like * 100)}%</strong> — from a model trained on {result.classifier.n} real scans. Its own accuracy test (AUC) was {result.classifier.cv_auc.toFixed(2)}{result.classifier.better_than_chance ? ', modest but better than chance' : ', not clearly better than chance, so ignore this number'}.</p>
-              : <p>Parkinson’s: no trained model found. Run train_scan_classifier.py to get one.</p>}
-            <p>Alzheimer’s: <strong style={{ fontSize: '1.3em' }}>{Math.round(Math.max(0, result.similarity.alzheimer ?? 0) * 100)}%</strong> — pattern match only. There are no Alzheimer’s scans in this project to train on, so this is an uncalibrated guess, not a real probability.</p>
-            <p className="caution">These do not add up to 100% and are not the chance that a person has the disease. They are research-demo numbers.</p>
+            <strong>Estimates</strong>
+            {result.classifier && <p>Parkinson’s: <strong style={{ fontSize: '1.3em' }}>{Math.round(result.classifier.probability_patient_like * 100)}%</strong></p>}
+            <p>Alzheimer’s: <strong style={{ fontSize: '1.3em' }}>{Math.round(Math.max(0, result.similarity.alzheimer ?? 0) * 100)}%</strong></p>
           </div>
           {worst.length > 0 && (
             <>
