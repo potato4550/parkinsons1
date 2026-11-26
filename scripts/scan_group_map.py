@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rough regional grey-matter comparison of T1 MRI scans: controls vs patients -> web layer JSON.
 
-Pipeline per scan: crude brain mask -> 3-class k-means tissue split -> affine registration to the MNI152
+Pipeline per scan (default "refined"): affine registration to MNI152 -> template-guided brain mask -> N4 bias correction -> atlas-guided 3-class tissue split (soft grey matter); "legacy" = crude Otsu mask + k-means. Then affine registration to the MNI152
 template -> AAL3 atlas moved into the scan -> grey-matter volume per AAL3 region, divided by total brain volume.
 Across people: for every region, grey-matter fraction ~ group + age + sex (ordinary least squares), BH-FDR.
 
@@ -44,7 +44,65 @@ def crude_brain_mask(img):
     m = sitk.BinaryFillhole(m)
     return sitk.Cast(m, sitk.sitkUInt8)
 
-def process(path, template, atlas_sitk):
+_PRIORS = {}
+
+def template_priors():
+    """Brain / grey / white-matter masks bundled with nilearn (MNI152), smoothed into soft priors (cached)."""
+    if not _PRIORS:
+        from nilearn import datasets
+        t = template_image(); out = {}
+        for name, fn in (("brain", datasets.load_mni152_brain_mask), ("gm", datasets.load_mni152_gm_mask), ("wm", datasets.load_mni152_wm_mask)):
+            im = sitk_from_nib(fn(resolution=2))
+            out[name] = sitk.SmoothingRecursiveGaussian(sitk.Cast(im > 0.5, sitk.sitkFloat32), 1.5) if name != "brain" else sitk.Cast(im > 0.5, sitk.sitkFloat32)
+        _PRIORS.update(out)
+    return _PRIORS
+
+def refine_segmentation(rs, inv, pri, iters=20):
+    """Template-guided brain mask, N4 bias-field correction and atlas-guided 3-class (CSF/GM/WM) EM segmentation.
+    Returns (brain mask as bool array, soft grey-matter probability array) in the scan's 2 mm space."""
+    warp = lambda im, interp=sitk.sitkLinear: sitk.GetArrayFromImage(sitk.Resample(im, rs, inv, interp, 0.0))
+    tb, pg, pw = warp(pri["brain"]) > 0.5, warp(pri["gm"]), warp(pri["wm"])
+    arr = sitk.GetArrayFromImage(rs)
+    sm = sitk.SmoothingRecursiveGaussian(rs, 1.5); fg = sitk.GetArrayFromImage(sitk.OtsuThreshold(sm, 0, 1)).astype(bool)
+    brain = sitk.GetImageFromArray(tb.astype(np.uint8)); brain.CopyInformation(rs)
+    brain = sitk.BinaryDilate(brain, [1, 1, 1])  # allow ~2 mm of alignment error
+    m = sitk.GetArrayFromImage(brain).astype(bool) & fg
+    mi = sitk.GetImageFromArray(m.astype(np.uint8)); mi.CopyInformation(rs)
+    mi = sitk.BinaryFillhole(sitk.RelabelComponent(sitk.ConnectedComponent(sitk.BinaryMorphologicalOpening(mi, [1, 1, 1]))) == 1)
+    m = sitk.GetArrayFromImage(mi).astype(bool)
+    if m.sum() < 20000: raise RuntimeError("refined brain mask too small; scan may not be a T1 head image")
+    try:  # N4 bias-field correction (fixes slow brightness drift that breaks intensity-only splits)
+        small = [2] * 3
+        corr = sitk.N4BiasFieldCorrectionImageFilter(); corr.SetMaximumNumberOfIterations([30, 20, 10])
+        lg = sitk.Cast(rs, sitk.sitkFloat32); sh = sitk.Shrink(lg, small); ms = sitk.Shrink(mi, small)
+        corr.Execute(sh, ms)
+        logb = corr.GetLogBiasFieldAsImage(lg); x = arr / np.maximum(np.exp(sitk.GetArrayFromImage(logb)), 1e-3)
+    except Exception:
+        x = arr
+    pc = np.clip(1.0 - np.clip(pg + pw, 0, 1), 0.05, 1.0)
+    P = np.stack([pc, np.maximum(pg, 0.05), np.maximum(pw, 0.05)], -1); P /= P.sum(-1, keepdims=True)
+    v = x[m]; Pm = P[m]
+    mu = (Pm * v[:, None]).sum(0) / Pm.sum(0); sd = np.full(3, v.std() / 3 + 1e-6)
+    for _ in range(iters):  # EM: prior (atlas) x intensity likelihood
+        L = Pm * np.exp(-0.5 * ((v[:, None] - mu) / sd) ** 2) / sd + 1e-12
+        R = L / L.sum(1, keepdims=True); w = R.sum(0)
+        mu = (R * v[:, None]).sum(0) / w; sd = np.sqrt((R * (v[:, None] - mu) ** 2).sum(0) / w) + 1e-6
+    gmp = np.zeros(arr.shape, np.float32); gmp[m] = R[:, 1]
+    LAST_QC['tissue_means'] = [float(q) for q in mu]
+    return m, gmp
+
+LAST_QC = {}  # quality numbers from the most recent process() call (read by the server)
+
+def reference_method():
+    """Method the saved scan_reference.json was built with ('legacy' if it predates the refined pipeline), so an uploaded
+    scan is always measured the same way as the reference people."""
+    try: return json.load(open(os.path.join(ROOT, "web/public/data/scan_reference.json"))).get("method", "legacy")
+    except Exception: return "legacy"
+
+def process(path, template, atlas_sitk, method=None):
+    """method="refined": template-guided brain mask + N4 bias correction + atlas-guided soft tissue segmentation.
+    method="legacy": the original crude Otsu mask and brightness-only k-means (kept for comparison). None = same method as the saved reference."""
+    method = method or reference_method()
     img = sitk.ReadImage(path, sitk.sitkFloat32)
     # work at 2 mm isotropic
     size = [int(round(sz * sp / 2.0)) for sz, sp in zip(img.GetSize(), img.GetSpacing())]
@@ -57,7 +115,6 @@ def process(path, template, atlas_sitk):
     km = KMeans(3, n_init=3, random_state=0).fit(vals.reshape(-1, 1))
     order = np.argsort(km.cluster_centers_.ravel()); gm_label = order[1]
     lab = np.zeros(arr.shape, np.uint8); lab[m] = km.predict(vals.reshape(-1, 1)) == gm_label
-    gm = sitk.GetImageFromArray(lab.astype(np.float32)); gm.CopyInformation(rs)
     brain = sitk.Mask(rs, mask)
     # affine registration brain -> template (mutual information)
     init = sitk.CenteredTransformInitializer(template, brain, sitk.AffineTransform(3), sitk.CenteredTransformInitializerFilter.MOMENTS)
@@ -65,15 +122,30 @@ def process(path, template, atlas_sitk):
     R.SetInterpolator(sitk.sitkLinear); R.SetOptimizerAsGradientDescent(1.0, 150, convergenceMinimumValue=1e-6, convergenceWindowSize=10)
     R.SetOptimizerScalesFromPhysicalShift(); R.SetShrinkFactorsPerLevel([4, 2, 1]); R.SetSmoothingSigmasPerLevel([2, 1, 0]); R.SetInitialTransform(init, inPlace=False)
     tx = R.Execute(template, brain)
+    # contrast check: after alignment, a T1 scan correlates positively with the T1 template; T2/FLAIR/other contrasts do not
+    moved = sitk.GetArrayFromImage(sitk.Resample(brain, template, tx, sitk.sitkLinear, 0.0)); tarr = sitk.GetArrayFromImage(template)
+    both = (moved > 0) & (tarr > 0.1 * tarr.max())
+    LAST_QC['template_corr'] = float(np.corrcoef(moved[both], tarr[both])[0, 1]) if both.sum() > 5000 else float('nan')
+    from scipy.ndimage import gaussian_filter  # smoothing makes the check robust to small alignment errors
+    ms, ts = gaussian_filter(moved, 2), gaussian_filter(tarr, 2)
+    LAST_QC['template_corr_smooth'] = float(np.corrcoef(ms[both], ts[both])[0, 1]) if both.sum() > 5000 else float('nan')
     # atlas -> scan space (inverse of template->scan mapping)
     inv = tx.GetInverse()
     atl = sitk.Resample(atlas_sitk, rs, inv, sitk.sitkNearestNeighbor, 0, sitk.sitkUInt16)
     a = sitk.GetArrayFromImage(atl)
+    LAST_QC['method'] = method
+    if method == "refined":
+        m, gmp = refine_segmentation(rs, inv, template_priors())
+        LAST_QC['brain_volume_ml'] = float(m.sum() * 8.0 / 1000)
+        gm_vox = np.bincount(a[m & (a > 0)], weights=gmp[m & (a > 0)], minlength=167)[1:167].astype(float)
+        reg_vox = np.bincount(a[m & (a > 0)], minlength=167)[1:167].astype(float)
+        brain_vox = float(m.sum())
+        return gm_vox / brain_vox, reg_vox / brain_vox, brain_vox * 8.0
     g = lab.astype(bool)
-    ids = np.arange(1, 167)
     gm_vox = np.bincount(a[g & (a > 0)], minlength=167)[1:167].astype(float)
     reg_vox = np.bincount(a[a > 0], minlength=167)[1:167].astype(float)
     brain_vox = float(m.sum())
+    LAST_QC['brain_volume_ml'] = float(brain_vox * 8.0 / 1000)
     return gm_vox / brain_vox, reg_vox / brain_vox, brain_vox * 8.0
 
 def bh(p):
@@ -95,6 +167,7 @@ def main():
     ap.add_argument("--bids", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--control", default="Control"); ap.add_argument("--patient", default="PD")
     ap.add_argument("--no-adjust-global", action="store_true", help="do not adjust for total grey-matter fraction"); ap.add_argument("--glob", default="sub-*/anat/*T1w.nii.gz"); ap.add_argument("--max-per-group", type=int, default=0)
+    ap.add_argument("--method", default="refined", choices=["refined", "legacy"], help="refined = template-guided mask + N4 + atlas-guided tissue split")
     a = ap.parse_args()
     part = pd.read_csv(os.path.join(a.bids, "participants.tsv"), sep="\t")
     ctrl = set(a.control.split(",")); pat = set(a.patient.split(","))
@@ -114,7 +187,7 @@ def main():
     Y, G, AGE, SEX, TIV, used = [], [], [], [], [], []
     for i, (r, g, f) in enumerate(rows):
         try:
-            frac, regfrac, tiv = process(f, template, atlas)
+            frac, regfrac, tiv = process(f, template, atlas, a.method)
         except Exception as e:
             print(f"skip {r['participant_id']}: {e}", file=sys.stderr); continue
         Y.append(frac); G.append(g); AGE.append(float(r.get("age", np.nan))); SEX.append(1.0 if str(r.get("sex", "")).upper().startswith("M") else 0.0)
@@ -122,7 +195,7 @@ def main():
     Y = np.array(Y); G = np.array(G); AGE = np.array(AGE); SEX = np.array(SEX)
     if G.sum() < 5 or (1 - G).sum() < 5: sys.exit("Need at least 5 scans in each group.")
     cov = np.column_stack([(AGE - np.nanmean(AGE)) / (np.nanstd(AGE) or 1), SEX]) if not np.isnan(AGE).any() else SEX.reshape(-1, 1)
-    np.savez(a.out.replace('.json', '_matrix.npz'), Y=Y, group=G, age=AGE, sex=SEX, ids=np.array(used))
+    np.savez(a.out.replace('.json', '_matrix.npz'), Y=Y, group=G, age=AGE, sex=SEX, ids=np.array(used), method=a.method)
     if not a.no_adjust_global: cov = np.column_stack([cov, Y.sum(1) - Y.sum(1).mean()])
     beta, t, p, d = group_stats(Y, G, cov)
     p = np.nan_to_num(p, nan=1.0); fdr = bh(p)
@@ -135,7 +208,7 @@ def main():
                      "effect_d": float(d[j]) if np.isfinite(d[j]) else 0.0, "p": float(p[j]), "fdr_p": float(fdr[j])})
     out = {"schema_version": "1", "generated_on": datetime.date.today().isoformat(), "kind": "scan_group_effects",
            "n_control": int((1 - G).sum()), "n_patient": int(G.sum()), "covariates": ["age", "sex"] if not np.isnan(AGE).any() else ["sex"],
-           "quality": "rough", "method": "affine-only registration, k-means tissue split, AAL3 grey-matter fraction; OLS group effect; BH-FDR",
+           "quality": "approximate", "method": ("template-guided brain mask, N4 bias correction, atlas-guided soft tissue split" if a.method == "refined" else "crude Otsu mask, k-means tissue split") + ", affine registration, AAL3 grey-matter fraction; OLS group effect; BH-FDR",
            "caveat": "Group difference in these scans only. Not a diagnosis. Scanner, age and sex differences can look like disease effects.",
            "n_regions_fdr_below_0_05": int((fdr < 0.05).sum()), "regions": regs}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True); json.dump(out, open(a.out, "w"), indent=1)

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import scan_group_map as sgm  # noqa: E402
 import covariates  # noqa: E402
+import mri_check  # noqa: E402
 import nibabel as nib  # noqa: E402
 
 DATA = ROOT / 'web/public/data'
@@ -72,6 +73,9 @@ def run(path, age=None, sex=None):
     top = max(('parkinson', 'alzheimer'), key=lambda k: sims[k])
     guess = 'normal-like' if abn < 0.05 and sims[top] < 0.2 else top
     warnings = []
+    tc = sgm.LAST_QC.get('template_corr_smooth')
+    if tc is not None and tc == tc and tc < 0.12:
+        warnings.append(f'Contrast does not look T1-weighted (correlation with the standard T1 brain after alignment is {tc:.2f}). The result is probably meaningless for this scan type.')
     if ref.get('n_control', 0) < 20: warnings.append(f"Reference uses only {ref.get('n_control')} control scans, so z-scores are noisy. Rerun the scan step without --max-per-group.")
     if 'total_mean' in ref:
         tz = (frac.sum() - ref['total_mean']) / ref['total_sd']
@@ -83,7 +87,7 @@ def run(path, age=None, sex=None):
         prob = 1 / (1 + np.exp(-(float(np.dot(x, m['coef'])) + m['intercept'])))
         clf = {'probability_patient_like': float(prob), 'cv_auc': m['cv_auc'], 'permutation_p': m['permutation_p'], 'n': m['n_control'] + m['n_patient'],
                'better_than_chance': bool(m['cv_auc'] >= 0.6 and m['permutation_p'] <= 0.05)}
-    return {'guess': guess, 'confidence': 'low', 'similarity': sims, 'share_regions_below_2sd': abn, 'classifier': clf, 'adjusted_for': adjusted, 'warnings': warnings,
+    return {'template_corr': tc, 'guess': guess, 'confidence': 'low', 'similarity': sims, 'share_regions_below_2sd': abn, 'classifier': clf, 'adjusted_for': adjusted, 'warnings': warnings,
             'regions': [{'region_id': i, 'z': float(zz)} for i, zz in zip(ids, z)],
             'caveat': 'Rough pattern similarity from one scan, rough pipeline, tested only on synthetic data. Not a diagnosis.'}
 
@@ -96,10 +100,26 @@ async def analyze(file: UploadFile = File(...), age: float | None = Form(None), 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / f'scan{suffix}'
         with open(p, 'wb') as f: shutil.copyfileobj(file.file, f)
-        res = run(str(p), age, sex)
+        chk = mri_check.check_file(str(p), file.filename)
+        if not chk['is_mri']:
+            raise HTTPException(422, f"This does not look like a brain MRI: {chk['kind']}. " + '; '.join(chk['reasons'][:3]))
+        if chk['format'] == 'image':
+            raise HTTPException(422, 'This looks like an MRI slice picture, but a flat picture cannot be scored. Upload the full 3D scan (.nii or .nii.gz).')
+        if chk['format'] == 'nifti' and chk['kind'].startswith('MRI time series'):
+            raise HTTPException(422, chk['kind'] + '. ' + '; '.join(chk['reasons']))
+        res = run(str(p), age, sex); res['check'] = chk
         try: res['previews'] = previews(str(p))
         except Exception: res['previews'] = []
     return res
+
+@app.post('/check')
+async def check(file: UploadFile = File(...)):
+    """Quick 'is this an MRI?' test only (no registration, no prediction)."""
+    suffix = '.nii.gz' if (file.filename or '').endswith('.gz') else Path(file.filename or 'x.bin').suffix
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / f'upload{suffix}'
+        with open(p, 'wb') as f: shutil.copyfileobj(file.file, f)
+        return mri_check.check_file(str(p), file.filename)
 
 @app.get('/analyze-sample')
 def analyze_sample():

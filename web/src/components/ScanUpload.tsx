@@ -7,6 +7,7 @@ export interface UploadResult {
   share_regions_below_2sd: number
   regions: { region_id: number; z: number }[]
   adjusted_for?: string[]
+  check?: { kind: string; is_mri: boolean; t1_like: boolean | null }
   classifier: { probability_patient_like: number; cv_auc: number; permutation_p: number; n: number; better_than_chance: boolean } | null
   warnings: string[]
   previews: string[]
@@ -56,7 +57,7 @@ export function ScanUpload({ result, regions, genes, onResult, onSelect }: {
     <section className="scan-upload" aria-label="Upload an MRI scan" style={{ border: '1px solid #2c3a3e', padding: '12px 16px', margin: '12px 0' }}>
       <strong>Upload an MRI (rough guess)</strong>
       <p className="caution">Choose a T1-weighted brain scan (.nii or .nii.gz). It is processed on your own computer by the local server and shown on the 3D brain as “Your uploaded scan”. This is a rough pattern match, not a diagnosis.</p>
-      <input type="file" accept=".nii,.gz,.nii.gz" disabled={busy} aria-label="MRI file" onChange={(event) => { const file = event.target.files?.[0]; if (file) void send(file) }} />
+      <input type="file" accept=".nii,.gz,.nii.gz,.jpg,.jpeg,.png" disabled={busy} aria-label="MRI file" onChange={(event) => { const file = event.target.files?.[0]; if (file) void send(file) }} />
       {' '}<label>Age (optional) <input type="number" min={1} max={120} value={age} onChange={(e) => setAge(e.target.value)} style={{ width: 70 }} /></label>
       {' '}<label>Sex (optional) <select value={sex} onChange={(e) => setSex(e.target.value)}><option value="">Unknown</option><option value="F">F</option><option value="M">M</option></select></label>
       {' '}<button className="outline-button" disabled={busy} onClick={() => void call(() => fetch(`${API}/analyze-sample`))}>Try the sample scan</button>
@@ -67,6 +68,7 @@ export function ScanUpload({ result, regions, genes, onResult, onSelect }: {
           {result.sample && <p className="caution">This is the sample average healthy brain, not a person.</p>}
           {result.warnings.map((warning) => <p key={warning} className="caution" role="alert">⚠ {warning}</p>)}
           {result.previews.length > 0 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{result.previews.map((src, i) => <figure key={VIEW[i]} style={{ margin: 0 }}><img src={src} alt={`${VIEW[i]} slice of the uploaded scan`} width={140} height={140} /><figcaption style={{ fontSize: 12 }}>{VIEW[i]}</figcaption></figure>)}</div>}
+          {result.check && <p>Scan check: <strong>{result.check.kind}</strong>{result.check.t1_like === false ? ' (contrast looks unusual)' : ''}.</p>}
           <p><strong>Rough guess: {LABEL[result.guess] ?? result.guess}</strong> (low confidence)</p>
           <p>Pattern similarity: {Object.entries(result.similarity).map(([key, value]) => `${SIM_LABEL[key] ?? key} ${value.toFixed(2)}`).join(' · ')}. Regions more than 2 SD below controls: {(result.share_regions_below_2sd * 100).toFixed(1)}%.</p>
           {result.adjusted_for && result.adjusted_for.length > 0 && <p>Adjusted for: {result.adjusted_for.join(' and ')}.</p>}
