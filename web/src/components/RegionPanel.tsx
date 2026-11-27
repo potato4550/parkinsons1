@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { formatValue } from '../format'
+import { ProteinViewer } from './ProteinViewer'
 import type { RegionRecord, ScanEffectRegion } from '../types'
 
 function NullSummary({ region }: { region: RegionRecord }) {
@@ -22,6 +23,7 @@ function NullSummary({ region }: { region: RegionRecord }) {
 export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onClose }: { scan?: ScanEffectRegion | null; pattern?: number; region: RegionRecord; diseaseName: string; threshold: number; onClose: () => void }) {
   const [showNull, setShowNull] = useState(false)
   const [showWhy, setShowWhy] = useState(false)
+  const [protein, setProtein] = useState<{ gene: string; context: string } | null>(null)
   const direction = region.z_score > 0 ? 'above' : region.z_score < 0 ? 'below' : 'at'
   const biology = region.biology
   return (
@@ -46,7 +48,7 @@ export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onC
           <p className="biology-rule">Top weighted contributors</p>
           <ol className="biology-list">
             {biology.top_genes.map((item) => (
-              <li key={item.gene}><strong>{item.gene}</strong><span>contribution {formatValue(item.weighted_contribution, 4)}</span></li>
+              <li key={item.gene}><strong>{item.gene}</strong><span>contribution {formatValue(item.weighted_contribution, 4)} <button className="protein-link" onClick={() => setProtein({ gene: item.gene, context: `In ${region.region_name} this gene’s weighted contribution is ${formatValue(item.weighted_contribution, 4)} (rank ${item.regional_rank} in the region).` })}>3D protein</button></span></li>
             ))}
           </ol>
           <p className="biology-rule">Associated biological programs</p>
@@ -90,6 +92,7 @@ export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onC
         {showNull ? 'Hide comparison with random genes' : 'Show comparison with random genes'}
       </button>
       {showNull && <NullSummary region={region} />}
+      {protein && <ProteinViewer gene={protein.gene} context={protein.context} onClose={() => setProtein(null)} />}
     </aside>
   )
 }
