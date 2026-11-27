@@ -17,8 +17,17 @@ export interface Why {
   note: string
 }
 
-export function ScanExtras({ result, regions }: { result: { extras?: Extras | null; why?: Why | null }; regions: RegionRecord[] }) {
-  const e = result.extras, w = result.why
+export interface Schizo {
+  similarity: number; label: string; match_percent: number
+  group_shrinkage_z: Record<string, number>
+  supports: { region_id: number; contribution: number }[]
+  against: { region_id: number; contribution: number }[]
+  other_similarity: { parkinson?: number; alzheimer?: number }; not_specific: boolean
+  caveats: string[]; source: string
+}
+
+export function ScanExtras({ result, regions }: { result: { extras?: Extras | null; why?: Why | null; schizophrenia?: Schizo | null }; regions: RegionRecord[] }) {
+  const e = result.extras, w = result.why, sz = result.schizophrenia
   const name = (id: number) => regions.find((r) => r.region_id === id)?.region_name ?? `Region ${id}`
   const list = (items: { region_id: number }[]) => items.map((i) => name(i.region_id)).join(', ') || 'none'
   const sd = (v: number | null) => (v === null ? 'n/a' : `${v >= 0 ? '+' : ''}${v.toFixed(1)} SD`)
@@ -36,6 +45,14 @@ export function ScanExtras({ result, regions }: { result: { extras?: Extras | nu
           {w.favours_parkinson.length > 0 && <p>Regions that favour Parkinson’s over Alzheimer’s: {list(w.favours_parkinson)}.</p>}
           {w.favours_alzheimer.length > 0 && <p>Regions that favour Alzheimer’s over Parkinson’s: {list(w.favours_alzheimer)}.</p>}
           <p className="caution">{w.note}</p>
+        </>
+      )}
+      {sz && (
+        <>
+          <p><strong>Schizophrenia pattern (exploratory): {sz.label}</strong> — pattern match {sz.match_percent}% (similarity {sz.similarity.toFixed(2)}). This is a similarity to the findings reported in a literature review, not a probability and not a trained model.</p>
+          {sz.not_specific && <p className="caution">This scan matches the Parkinson’s or Alzheimer’s pattern at least as well (Parkinson {sz.other_similarity.parkinson?.toFixed(2)}, Alzheimer {sz.other_similarity.alzheimer?.toFixed(2)}). The patterns overlap in the temporal lobe, so the schizophrenia match is not specific.</p>}
+          {sz.supports.length > 0 && <p>Regions matching the schizophrenia pattern: {list(sz.supports)}.</p>}
+          <p className="caution">{sz.caveats[1]} {sz.caveats[2]}</p>
         </>
       )}
       {e && <p className="caution">{e.range_note}.</p>}

@@ -1,0 +1,142 @@
+{
+ "schema_version": "1",
+ "disease": "schizophrenia",
+ "kind": "literature_pattern",
+ "positive_weight_means": "grey matter expected to be smaller than normal; negative weight means expected larger",
+ "source": "Shenton et al. 2001, Schizophrenia Research 49(1-2):1-52, Table 1 (review of 193 MRI studies, 1988 to Aug 2000)",
+ "weights": {
+  "3": 0.6,
+  "4": 0.6,
+  "5": 0.6,
+  "6": 0.6,
+  "7": 0.6,
+  "8": 0.6,
+  "9": 0.6,
+  "10": 0.6,
+  "11": 0.6,
+  "12": 0.6,
+  "19": 0.6,
+  "20": 0.6,
+  "21": 0.6,
+  "22": 0.6,
+  "23": 0.6,
+  "24": 0.6,
+  "25": 0.6,
+  "26": 0.6,
+  "27": 0.6,
+  "28": 0.6,
+  "29": 0.6,
+  "30": 0.6,
+  "31": 0.6,
+  "32": 0.6,
+  "41": 0.74,
+  "42": 0.74,
+  "43": 0.74,
+  "44": 0.74,
+  "45": 0.74,
+  "46": 0.74,
+  "59": 0.61,
+  "60": 0.61,
+  "65": 0.6,
+  "66": 0.6,
+  "67": 0.6,
+  "68": 0.6,
+  "69": 0.6,
+  "70": 0.6,
+  "75": -0.68,
+  "76": -0.68,
+  "77": -0.68,
+  "78": -0.68,
+  "79": -0.68,
+  "80": -0.68,
+  "83": 0.6,
+  "84": 0.6,
+  "85": 1.0,
+  "86": 1.0,
+  "87": 0.61,
+  "88": 0.61,
+  "89": 0.61,
+  "90": 0.61,
+  "91": 0.61,
+  "92": 0.61,
+  "93": 0.61,
+  "94": 0.61,
+  "121": 0.42,
+  "122": 0.42,
+  "123": 0.42,
+  "124": 0.42,
+  "125": 0.42,
+  "126": 0.42,
+  "127": 0.42,
+  "128": 0.42,
+  "129": 0.42,
+  "130": 0.42,
+  "131": 0.42,
+  "132": 0.42,
+  "133": 0.42,
+  "134": 0.42,
+  "135": 0.42,
+  "136": 0.42,
+  "137": 0.42,
+  "138": 0.42,
+  "139": 0.42,
+  "140": 0.42,
+  "141": 0.42,
+  "142": 0.42,
+  "143": 0.42,
+  "144": 0.42,
+  "145": 0.42,
+  "146": 0.42,
+  "147": 0.42,
+  "148": 0.42,
+  "149": 0.42,
+  "150": 0.42
+ },
+ "groups": {
+  "Prefrontal and orbitofrontal": {
+   "weight": 0.6,
+   "evidence": "30 of 50 frontal lobe studies (60%)"
+  },
+  "Medial temporal lobe": {
+   "weight": 0.74,
+   "evidence": "36 of 49 studies (74%)"
+  },
+  "Rest of temporal lobe": {
+   "weight": 0.61,
+   "evidence": "31 of 51 whole temporal lobe studies (61%)"
+  },
+  "Inferior parietal lobule": {
+   "weight": 0.6,
+   "evidence": "9 of 15 parietal lobe studies (60%)"
+  },
+  "Basal ganglia (volume INCREASE expected)": {
+   "weight": -0.68,
+   "evidence": "17 of 25 studies (68%), mostly increases"
+  },
+  "Heschl / planum temporale": {
+   "weight": 0.6,
+   "evidence": "6 of 10 planum temporale studies (60%)"
+  },
+  "Superior temporal gyrus": {
+   "weight": 1.0,
+   "evidence": "12 of 12 studies of STG grey matter (Table 1: STG GM 100%)"
+  },
+  "Thalamus": {
+   "weight": 0.42,
+   "evidence": "5 of 12 studies (42%)"
+  }
+ },
+ "not_measured": [
+  "lateral ventricles (80% of studies)",
+  "third ventricle (73%)",
+  "cavum septi pellucidi (92%)",
+  "corpus callosum (63%)",
+  "left-right asymmetry"
+ ],
+ "caveats": [
+  "Built from a 2001 literature review, not trained or validated on schizophrenia scans.",
+  "Effects in schizophrenia are small and found in group averages, so a single scan cannot be classified reliably.",
+  "The paper notes that smaller hippocampus and amygdala also occur in bipolar disorder, depression, PTSD and normal ageing, so this pattern is not specific.",
+  "Basal ganglia enlargement is often linked to antipsychotic medication."
+ ]
+}

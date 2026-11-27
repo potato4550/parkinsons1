@@ -166,10 +166,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bids", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--control", default="Control"); ap.add_argument("--patient", default="PD")
-    ap.add_argument("--no-adjust-global", action="store_true", help="do not adjust for total grey-matter fraction"); ap.add_argument("--glob", default="sub-*/anat/*T1w.nii.gz"); ap.add_argument("--max-per-group", type=int, default=0)
+    ap.add_argument("--no-adjust-global", action="store_true", help="do not adjust for total grey-matter fraction"); ap.add_argument("--glob", default="sub-*/anat/*T1w.nii.gz"); ap.add_argument("--group-col", default="group", help="participants.tsv column holding the diagnosis (e.g. diagnosis)"); ap.add_argument("--age-col", default="age"); ap.add_argument("--sex-col", default="sex", help="e.g. gender (values starting with M count as male)"); ap.add_argument("--max-per-group", type=int, default=0)
     ap.add_argument("--method", default="refined", choices=["refined", "legacy"], help="refined = template-guided mask + N4 + atlas-guided tissue split")
     a = ap.parse_args()
     part = pd.read_csv(os.path.join(a.bids, "participants.tsv"), sep="\t")
+    part = part.rename(columns={a.group_col: "group", a.age_col: "age", a.sex_col: "sex"})
     ctrl = set(a.control.split(",")); pat = set(a.patient.split(","))
     template = template_image(); atlas = sitk_from_nib(nib.load(ATLAS))
     rows = []

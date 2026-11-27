@@ -52,6 +52,32 @@ def why(res, data_dir):
             'favours_parkinson': top([i for i in order[::-1][:4] if delta[i] > 0]), 'favours_alzheimer': top([i for i in order[:4] if delta[i] < 0]),
             'note': 'Based on hand-made textbook patterns (Braak staging), not on patient scans. It explains the score; it does not prove the disease.'}
 
+def schizophrenia(res, data_dir):
+    """Exploratory: how closely this scan's regional grey-matter pattern matches the literature pattern for schizophrenia
+    (Shenton et al. 2001 review). Not a trained model; a similarity, not a probability."""
+    p = Path(data_dir) / 'schizophrenia_pattern.json'
+    if not p.exists(): return None
+    pat = json.loads(p.read_text()); w = pat['weights']
+    reg = res['regions']; ids = [r['region_id'] for r in reg]; z = np.array([r['z'] for r in reg], float)
+    v = np.array([w.get(str(i), 0.0) for i in ids])
+    part = _corr_parts(-z, v); sim = float(part.sum()); order = np.argsort(part)
+    label = 'no clear match' if sim < 0.2 else ('weak match' if sim < 0.35 else 'moderate match')
+    other = {}
+    tp = Path(data_dir) / 'typical_patterns.json'
+    if tp.exists():  # the patterns overlap (medial temporal lobe), so compare with the other two before trusting a match
+        P = json.loads(tp.read_text())['patterns']
+        other = {k: float(np.corrcoef(-z, np.array([P[k].get(str(i), 0.0) for i in ids]))[0, 1]) for k in ('parkinson', 'alzheimer')}
+    overlap = bool(label != 'no clear match' and other and max(other.values()) >= sim)
+    if overlap: label += ', but not specific'
+    top = lambda ix: [{'region_id': ids[i], 'contribution': float(part[i])} for i in ix]
+    grp = {}
+    for name, info in pat['groups'].items():
+        rx_ids = [i for i, x in zip(range(len(ids)), v) if x == info['weight']]
+        if rx_ids: grp[name] = float(np.mean(-z[rx_ids]))
+    return {'similarity': sim, 'label': label, 'match_percent': int(round(100 * max(0.0, sim))), 'group_shrinkage_z': grp,
+            'other_similarity': other, 'not_specific': overlap, 'supports': top([i for i in order[::-1][:5] if part[i] > 0]), 'against': top([i for i in order[:3] if part[i] < 0]),
+            'caveats': pat['caveats'], 'not_measured': pat['not_measured'], 'source': pat['source']}
+
 def install(g):
     """Wrap run() in server/app.py so every analysis gets res['extras']."""
     orig = g['run']
@@ -61,5 +87,7 @@ def install(g):
         except Exception: res['extras'] = None
         try: res['why'] = why(res, g['DATA'])
         except Exception: res['why'] = None
+        try: res['schizophrenia'] = schizophrenia(res, g['DATA'])
+        except Exception: res['schizophrenia'] = None
         return res
     g['run'] = run
