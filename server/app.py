@@ -128,3 +128,6 @@ def analyze_sample():
         p = str(Path(td) / 'sample.nii.gz'); nib.save(datasets.load_mni152_template(resolution=1), p)
         res = run(p); res['previews'] = previews(p); res['sample'] = True
     return res
+
+import scan_extras  # noqa: E402
+scan_extras.install(globals())

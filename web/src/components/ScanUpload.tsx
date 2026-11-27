@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ScanExtras, type Extras, type Why } from './ScanExtras'
 import type { RegionGene, RegionRecord } from '../types'
 
 export interface UploadResult {
@@ -85,6 +86,7 @@ export function ScanUpload({ result, regions, genes, onResult, onSelect }: {
               <button className="outline-button" onClick={download}>Download results (CSV)</button>
             </>
           )}
+          <ScanExtras result={result as unknown as { extras?: Extras | null; why?: Why | null }} regions={regions} />
           <p className="caution">{result.caveat}</p>
         </div>
       )}
