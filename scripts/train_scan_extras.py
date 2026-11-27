@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Extra model work on the per-region grey-matter matrix (same input as train_scan_classifier.py):
-  1. fair comparison of 5 models with the SAME cross-validation (age/sex adjustment fitted inside each fold)
+  1. fair comparison of 5 models with the SAME cross-validation (folds balanced by group x sex; age/sex adjustment fitted inside each fold)
   2. probability calibration (Platt scaling on out-of-fold scores) so '70%' means closer to 70 in 100
   3. a confidence range (bootstrap of the training people) and an 'unusual scan' limit
 Writes reports/model_comparison.md, reports/model_comparison.csv and web/public/data/scan_classifier_extra.json.
@@ -23,6 +23,9 @@ d = np.load(sys.argv[1], allow_pickle=True); Y, G = d['Y'], d['group'].astype(in
 AGE, SEX = d['age'].astype(float), d['sex'].astype(float)
 if min((G == 0).sum(), (G == 1).sum()) < 8: sys.exit('Need at least 8 scans per group.')
 REPEATS, FOLDS = 10, 5
+# folds are balanced by group AND sex, so a sex imbalance between patients and controls cannot leak into the folds unevenly
+STRAT = G * 2 + np.nan_to_num(SEX).astype(int)
+if np.bincount(STRAT).min() < FOLDS: STRAT = G  # a group x sex cell is too small to stratify on
 MODELS = {  # name -> (factory, how to get a score)
     'Logistic regression': (lambda: LogisticRegression(C=0.01, max_iter=2000, class_weight='balanced'), 'proba'),
     'SVM (linear)': (lambda: SVC(kernel='linear', C=0.001, class_weight='balanced'), 'decision'),
@@ -39,7 +42,7 @@ def features(tr, te):
 
 def cv(name, seed):
     make, kind = MODELS[name]; s = np.zeros(len(G))
-    for tr, te in StratifiedKFold(FOLDS, shuffle=True, random_state=seed).split(Y, G):
+    for tr, te in StratifiedKFold(FOLDS, shuffle=True, random_state=seed).split(Y, STRAT):
         Xtr, Xte = features(tr, te); m = make().fit(Xtr, G[tr])
         s[te] = m.predict_proba(Xte)[:, 1] if kind == 'proba' else m.decision_function(Xte)
     return s, (s > (0.5 if kind == 'proba' else 0.0)).astype(int)

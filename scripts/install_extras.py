@@ -16,3 +16,12 @@ else:
     else:
         u = u.replace(anchor, tag + anchor, 1); first = u.index('\n') + 1
         ui.write_text(u[:first] + "import { ScanExtras, type Extras, type Why } from './ScanExtras'\n" + u[first:], encoding='utf-8'); print('ScanUpload.tsx: hooked')
+
+# Optional: if the stricter server version is installed, its "No score is shown" notes are replaced with wording that
+# matches what the extras panel now shows (a clearly labelled exploratory score / textbook-pattern similarity).
+import re
+u = ui.read_text(encoding='utf-8'); n = u
+n = re.sub(r"No score is shown\.", "No validated score is available; an exploratory estimate is shown below and is labelled as such.", n, count=1)
+n = re.sub(r"No Alzheimer(?:’|')s estimate is given:", "No validated Alzheimer\u2019s estimate exists (a textbook-pattern similarity is shown below, labelled unvalidated):", n, count=1)
+if n != u: ui.write_text(n, encoding='utf-8'); print('ScanUpload.tsx: notice wording updated')
+else: print('ScanUpload.tsx: notice wording left as is (no matching text, or already updated)')

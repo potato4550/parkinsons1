@@ -2,7 +2,7 @@ import type { RegionRecord } from '../types'
 
 export interface Extras {
   percent: number; range_low: number; range_high: number; range_note: string
-  status: 'ok' | 'unusual' | 'uncertain'; status_message: string
+  status: 'ok' | 'unusual' | 'uncertain' | 'not_validated'; status_message: string; validated?: boolean; failed_checks?: string[]
   pushes_patient_like: { region_id: number; contribution: number }[]
   pushes_normal_like: { region_id: number; contribution: number }[]
   model_cv_auc: number
@@ -35,7 +35,7 @@ export function ScanExtras({ result, regions }: { result: { extras?: Extras | nu
   return (
     <div>
       {e && e.status !== 'ok' && <p className="caution" role="alert">⚠ {e.status_message}</p>}
-      {e && e.status !== 'unusual' && <p><strong>Calibrated estimate: {e.percent}% patient-like</strong> (likely range {e.range_low}–{e.range_high}%). Calibrated so that scores near {e.percent}% matched real patients about that often in cross-validation. Model AUC {e.model_cv_auc.toFixed(2)}.</p>}
+      {e && e.status !== 'unusual' && <p><strong>{e.validated === false ? 'Exploratory estimate (NOT validated)' : 'Calibrated estimate'}: {e.percent}% patient-like</strong> (likely range {e.range_low}–{e.range_high}%). Calibrated so that scores near {e.percent}% matched real patients about that often in cross-validation. Model AUC {e.model_cv_auc.toFixed(2)}.</p>}
       {e && <p><strong>What pushed the score up</strong> (smaller grey matter than expected): {list(e.pushes_patient_like)}.</p>}
       {e && <p><strong>What pushed it down</strong> (looked normal or larger): {list(e.pushes_normal_like)}.</p>}
       {w && (

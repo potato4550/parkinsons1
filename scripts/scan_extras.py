@@ -22,11 +22,15 @@ def build(res, data_dir):
     mz = float(np.abs(z).mean()); ood = ex['ood']; unusual = mz > ood['limit']
     order = np.argsort(contrib)
     top = lambda ix: [{'region_id': ids[i], 'contribution': float(contrib[i])} for i in ix]
+    cl = res.get('classifier') or {}
+    validated = bool(cl['validated']) if 'validated' in cl else bool(m.get('validated', False))
+    failed = cl.get('failed_checks') or m.get('failed_checks') or ([] if validated else ['validation record missing; rerun scripts/train_scan_classifier.py'])
     status, msg = ('ok', '')
     if unusual: status, msg = 'unusual', f"This scan is unusual compared with the training scans (average region deviation {mz:.2f} against a normal limit of {ood['limit']:.2f}), so the percentage should not be trusted."
+    elif not validated: status, msg = 'not_validated', 'Exploratory only: the model did not pass its validation checks (' + '; '.join(failed) + '). Do not treat this percentage as a result.'
     elif hi - lo > 0.5: status, msg = 'uncertain', 'The likely range is very wide, so treat this as a weak signal.'
     return {'percent': round(100 * p), 'range_low': round(100 * lo), 'range_high': round(100 * hi), 'range_note': '80% range from re-training on resampled training people; it does not include scan-processing error',
-            'status': status, 'status_message': msg, 'mean_abs_z': mz,
+            'status': status, 'status_message': msg, 'validated': validated, 'failed_checks': failed, 'mean_abs_z': mz,
             'pushes_patient_like': top([i for i in order[::-1][:5] if contrib[i] > 0]), 'pushes_normal_like': top([i for i in order[:5] if contrib[i] < 0]),
             'model_cv_auc': m['cv_auc'], 'best_model_in_comparison': ex['best_model'], 'calibration_brier': ex['cv_brier_calibrated']}
 
@@ -50,7 +54,7 @@ def why(res, data_dir):
     leading = 'unclear' if abs(margin) < 0.05 or sim[best] < 0.15 else best
     return {'leading': leading, 'similarity': sim, 'margin': float(margin), 'core_region_z': core_z,
             'favours_parkinson': top([i for i in order[::-1][:4] if delta[i] > 0]), 'favours_alzheimer': top([i for i in order[:4] if delta[i] < 0]),
-            'note': 'Based on hand-made textbook patterns (Braak staging), not on patient scans. It explains the score; it does not prove the disease.'}
+            'validated': False, 'note': 'Not validated: no Alzheimer\'s cohort was used to build or test this. It compares the scan with hand-made textbook patterns (Braak staging), not with patient scans. It explains the score; it does not prove the disease.'}
 
 def schizophrenia(res, data_dir):
     """Exploratory: how closely this scan's regional grey-matter pattern matches the literature pattern for schizophrenia
