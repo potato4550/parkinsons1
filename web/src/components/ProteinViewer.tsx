@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { computeHBonds, type Atom, type HBond } from './hbonds'
 
 /** Predicted 3D protein structure (AlphaFold DB) for a gene, in a large overlay window.
  *  Gene -> UniProt accession (rest.uniprot.org) -> AlphaFold model (alphafold.ebi.ac.uk) -> 3Dmol.js.
@@ -49,6 +50,8 @@ async function loadInfo(gene: string, signal: AbortSignal): Promise<Info> {
 }
 
 type Mode = 'cartoon' | 'surface'
+type BondMode = 'off' | 'backbone' | 'all' | 'variants'
+type ColorMode = 'confidence' | 'rainbow'
 export function ProteinViewer({ gene, context, onClose }: { gene: string; context?: string; onClose: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<any>(null) // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -57,6 +60,10 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
   const [mode, setMode] = useState<Mode>('cartoon')
   const [spin, setSpin] = useState(true)
   const [ready, setReady] = useState(false)
+  const [bondMode, setBondMode] = useState<BondMode>('off')
+  const [colorMode, setColorMode] = useState<ColorMode>('confidence')
+  const [atomsOn, setAtomsOn] = useState(true)
+  const [bonds, setBonds] = useState<HBond[]>([])
 
   useEffect(() => {
     const ac = new AbortController(); setInfo(null); setErr(null); setReady(false)
@@ -72,22 +79,47 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       const $3Dmol = (mod as any).default ?? mod // eslint-disable-line @typescript-eslint/no-explicit-any
       host.current.innerHTML = ''
       const v = $3Dmol.createViewer(host.current, { backgroundColor: '#0b1215', antialias: true, id: 'protein-3d' })
-      v.addModel(info.pdbText, 'pdb'); view.current = v; setReady(true)
+      const model = v.addModel(info.pdbText, 'pdb'); view.current = v
+      const atoms: Atom[] = model.selectedAtoms({}).map((a: any) => ({ serial: a.serial, chain: a.chain, resi: a.resi, resn: a.resn, name: a.atom, elem: a.elem, x: a.x, y: a.y, z: a.z, b: a.b })) // eslint-disable-line @typescript-eslint/no-explicit-any
+      try { setBonds(computeHBonds(atoms)) } catch { setBonds([]) }
+      setReady(true)
     })
     return () => { dead = true; try { view.current?.clear() } catch { /* ignore */ } view.current = null }
   }, [info])
 
-  useEffect(() => { // (re)style whenever mode or spin changes
+  const shown = (() => {
+    if (!info || bondMode === 'off') return [] as HBond[]
+    if (bondMode === 'backbone') return bonds.filter((b) => b.kind === 'backbone')
+    if (bondMode === 'variants') {
+      const vs = VARIANTS[info.accession] ?? []; if (!vs.length) return []
+      const ca = view.current?.getModel().selectedAtoms({ atom: 'CA', resi: vs.map((x) => x.pos) }) ?? []
+      return bonds.filter((b) => ca.some((c: { x: number; y: number; z: number }) => [b.donor, b.acceptor].some((a) => Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) < 10)))
+    }
+    return bonds
+  })()
+  const bondKey = `${bondMode}:${bonds.length}`
+
+  useEffect(() => { // (re)style whenever any display option changes
     const v = view.current; if (!ready || !v || !info) return
-    v.removeAllSurfaces(); v.removeAllLabels()
-    v.setStyle({}, { cartoon: { colorfunc: (a: { b: number }) => plddtColor(a.b), thickness: 0.4, arrows: true, opacity: mode === 'surface' ? 0.35 : 1 } })
-    if (mode === 'surface') v.addSurface('VDW', { opacity: 0.85, colorfunc: (a: { b: number }) => plddtColor(a.b) }, {})
+    v.removeAllSurfaces(); v.removeAllLabels(); v.removeAllShapes()
+    const cart = colorMode === 'rainbow' ? { color: 'spectrum' } : { colorfunc: (a: { b: number }) => plddtColor(a.b) }
+    v.setStyle({}, { cartoon: { ...cart, thickness: 0.4, arrows: true, opacity: mode === 'surface' ? 0.35 : 1 } })
+    if (mode === 'surface') v.addSurface('VDW', { opacity: 0.85, ...(colorMode === 'rainbow' ? { color: 'white' } : { colorfunc: (a: { b: number }) => plddtColor(a.b) }) }, {})
+    if (shown.length) {
+      if (atomsOn) { // ball-and-stick for the residues that make the bonds: grey carbon, blue N, red O
+        const keys = new Set<string>(); for (const b of shown) { keys.add(`${b.donor.chain}:${b.donor.resi}`); keys.add(`${b.acceptor.chain}:${b.acceptor.resi}`) }
+        const byChain = new Map<string, number[]>(); for (const k of keys) { const [c, r] = k.split(':'); (byChain.get(c) ?? byChain.set(c, []).get(c)!).push(Number(r)) }
+        for (const [chain, resi] of byChain) v.addStyle({ chain, resi }, { stick: { radius: 0.13, colorscheme: 'whiteCarbon' }, sphere: { scale: 0.24, colorscheme: 'whiteCarbon' } })
+      }
+      for (const b of shown) v.addCylinder({ start: { x: b.donor.x, y: b.donor.y, z: b.donor.z }, end: { x: b.acceptor.x, y: b.acceptor.y, z: b.acceptor.z }, radius: 0.1, fromCap: 1, toCap: 1, color: '#ffe14d', dashed: true, dashLength: 0.22, gapLength: 0.14 })
+    }
     for (const x of VARIANTS[info.accession] ?? []) {
       v.addStyle({ resi: x.pos }, { stick: { radius: 0.28, colorscheme: 'magentaCarbon' } })
       v.addLabel(x.label, { position: { resi: x.pos }, backgroundColor: '#ff2d95', fontColor: 'white', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.9, showBackground: true, inFront: true }, { resi: x.pos })
     }
     v.resize(); v.zoomTo(); v.zoom(1.5); v.render(); v.spin(spin ? 'y' : false, 0.6)
-  }, [ready, mode, spin, info])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, mode, spin, info, colorMode, atomsOn, bondKey])
 
   const variants = info ? VARIANTS[info.accession] : undefined
   return createPortal(
@@ -104,10 +136,19 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
           <div className="protein-controls">
             <button onClick={() => setMode(mode === 'cartoon' ? 'surface' : 'cartoon')}>{mode === 'cartoon' ? 'Show surface' : 'Show ribbon'}</button>
             <button onClick={() => setSpin(!spin)}>{spin ? 'Pause rotation' : 'Rotate'}</button>
+            <button onClick={() => setColorMode(colorMode === 'confidence' ? 'rainbow' : 'confidence')}>{colorMode === 'confidence' ? 'Rainbow colours' : 'Confidence colours'}</button>
+            <label className="protein-select">Hydrogen bonds{' '}
+              <select value={bondMode} onChange={(e) => setBondMode(e.target.value as BondMode)}>
+                <option value="off">Off</option><option value="backbone">Backbone</option><option value="all">All</option>
+                {variants && <option value="variants">Near disease variants</option>}
+              </select>
+            </label>
+            {bondMode !== 'off' && <button onClick={() => setAtomsOn(!atomsOn)}>{atomsOn ? 'Hide atoms' : 'Show atoms'}</button>}
             <button onClick={() => { view.current?.resize(); view.current?.zoomTo(); view.current?.zoom(1.5); view.current?.render() }}>Reset view</button>
-            <span className="protein-legend">{PLDDT.map(([, c, l]) => <span key={l}><i style={{ background: c }} />{l}</span>)}</span>
+            <span className="protein-legend">{colorMode === 'rainbow' ? <span>Rainbow runs from the start (blue) to the end (red) of the protein chain</span> : PLDDT.map(([, c, l]) => <span key={l}><i style={{ background: c }} />{l}</span>)}</span>
           </div>
         )}
+        {bondMode !== 'off' && <p className="protein-fn">{shown.length} hydrogen bonds shown (yellow dashes; {shown.filter((b) => b.kind === 'backbone').length} backbone, {shown.filter((b) => b.kind === 'side').length} side chain), only between well-predicted residues (confidence ≥ 70). They are estimated from the atom positions of a predicted structure, not measured.</p>}
         {info?.fn && <p className="protein-fn"><strong>What it does (UniProt):</strong> {info.fn.length > 380 ? info.fn.slice(0, 380).replace(/\s\S*$/, '') + '…' : info.fn}</p>}
         {variants && <p className="protein-fn">Pink sticks: well-known disease-linked variants ({variants.map((x) => x.label).join(', ')}).</p>}
         {context && <p className="protein-fn">{context}</p>}

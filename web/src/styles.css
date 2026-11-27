@@ -103,3 +103,5 @@ footer { padding: 28px clamp(20px,5vw,76px); display: flex; justify-content: spa
 .protein-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; margin-left: auto }
 .protein-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px }
 .protein-fn { font-size: 13px; line-height: 1.5; margin: 8px 0 }
+.protein-select { display: inline-flex; align-items: center; gap: 6px; font-size: 13px }
+.protein-select select { background: #0b1215; color: #d7e3e6; border: 1px solid #5fd4b5; border-radius: 4px; padding: 4px 6px }
