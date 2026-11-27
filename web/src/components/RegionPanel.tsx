@@ -39,7 +39,7 @@ export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onC
         <div><span>Statistical evidence</span><strong>{region.fdr_p < threshold ? 'Strong' : 'Limited'}</strong></div>
         <div><span>Independent evidence</span><strong>{region.validation_score === null ? 'Not available' : 'Available'}</strong></div>
       </div>
-      <p className="technical-reference">Independent validation data: {region.validation_region ?? 'Not available'} · Biological interpretation: {biology?.selected_for_regional_interpretation ? 'available for this region' : 'not assigned to this region'}</p>
+      <p className="technical-reference">Independent validation data: {region.validation_region ?? 'Not available'} · Gene interpretation: {biology?.selected_for_regional_interpretation ? 'available for this region' : 'not computed for this region (outside the pre-chosen set)'}</p>
       <h3 className="panel-section-title">What biology may be involved? <span className="technical-label">Biological interpretation</span></h3>
       {biology?.top_genes.length ? (
         <>
@@ -62,7 +62,7 @@ export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onC
             </ul>
           ) : <p className="caution">Region-level cell-type annotation is not assigned; disease-level results are available in the downloadable project data.</p>}
         </>
-      ) : <p className="caution">Biological interpretation is unavailable for this parcel.</p>}
+      ) : <p className="caution">No gene-level interpretation was computed for this region. The project only builds detailed gene, pathway and cell-type interpretations for a small pre-chosen set of regions, and this one is not in it. The enrichment score above still applies; it just has no gene breakdown. Disease-level biology is in the downloadable project data.</p>}
       <details className="technical-details"><summary>Technical details</summary><div className="stat-grid"><span className="technical-label">Stage 7 · Spatial sensitivity</span><span className="technical-label">Independent validation data</span>
         <div><span>Enrichment Z-score</span><strong>{formatValue(region.z_score)}</strong></div><div><span>Adjusted p-value</span><strong>{formatValue(region.fdr_p, 4)}</strong></div><div><span>Observed score</span><strong>{formatValue(region.observed_score, 4)}</strong></div><div><span>Random expectation</span><strong>{formatValue(region.random_mean, 4)}</strong></div><div><span>Spatial robustness</span><strong>{formatValue(region.spatial_robustness, 4)}</strong></div><div><span>Genes represented</span><strong>{region.number_of_genes}</strong></div>
       </div></details>
