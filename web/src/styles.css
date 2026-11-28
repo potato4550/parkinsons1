@@ -105,3 +105,11 @@ footer { padding: 28px clamp(20px,5vw,76px); display: flex; justify-content: spa
 .protein-fn { font-size: 13px; line-height: 1.5; margin: 8px 0 }
 .protein-select { display: inline-flex; align-items: center; gap: 6px; font-size: 13px }
 .protein-select select { background: #0b1215; color: #d7e3e6; border: 1px solid #5fd4b5; border-radius: 4px; padding: 4px 6px }
+.protein-levels { margin: 10px 0; padding: 10px 12px; border: 1px solid #2c3a3e; border-radius: 6px; font-size: 13px; line-height: 1.5 }
+.protein-levels h3 { margin: 0 0 6px; font-size: 14px }
+.protein-levels p { margin: 6px 0 }
+.protein-levels a { color: #7fe3c8 }
+.protein-seq { max-height: 96px; overflow: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.35; word-break: break-all; padding: 6px 8px; background: #0b1215; border-radius: 4px }
+.seq-aa { background: none; border: 0; padding: 0 1px; margin: 0; font: inherit; cursor: pointer; color: inherit }
+.seq-aa:hover, .seq-aa.sel { background: rgba(255, 255, 255, .22); border-radius: 2px }
+.protein-levels .seq-aa { border: 0; border-radius: 2px; padding: 0 1px; min-width: 0; min-height: 0; background: none; box-shadow: none; font-size: 13px; line-height: 1.35 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { computeHBonds, type Atom, type HBond } from './hbonds'
+import { assignSS, type Residue, type Summary } from './ss'
 
 /** Predicted 3D protein structure (AlphaFold DB) for a gene, in a large overlay window.
  *  Gene -> UniProt accession (rest.uniprot.org) -> AlphaFold model (alphafold.ebi.ac.uk) -> 3Dmol.js.
@@ -51,7 +52,9 @@ async function loadInfo(gene: string, signal: AbortSignal): Promise<Info> {
 
 type Mode = 'cartoon' | 'surface'
 type BondMode = 'off' | 'backbone' | 'all' | 'variants'
-type ColorMode = 'confidence' | 'rainbow'
+type ColorMode = 'confidence' | 'structure' | 'rainbow'
+const SS_COLOR = { H: '#ff5d73', E: '#ffd23f', C: '#9fb3ba' } as const
+const SS_NAME = { H: 'Helix', E: 'β-strand', C: 'Loop / coil' } as const
 export function ProteinViewer({ gene, context, onClose }: { gene: string; context?: string; onClose: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<any>(null) // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -64,6 +67,8 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
   const [colorMode, setColorMode] = useState<ColorMode>('confidence')
   const [atomsOn, setAtomsOn] = useState(true)
   const [bonds, setBonds] = useState<HBond[]>([])
+  const [struct, setStruct] = useState<{ residues: Residue[]; summary: Summary; size: number } | null>(null)
+  const [selRes, setSelRes] = useState<string | null>(null)
 
   useEffect(() => {
     const ac = new AbortController(); setInfo(null); setErr(null); setReady(false)
@@ -82,6 +87,18 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       const model = v.addModel(info.pdbText, 'pdb'); view.current = v
       const atoms: Atom[] = model.selectedAtoms({}).map((a: any) => ({ serial: a.serial, chain: a.chain, resi: a.resi, resn: a.resn, name: a.atom, elem: a.elem, x: a.x, y: a.y, z: a.z, b: a.b })) // eslint-disable-line @typescript-eslint/no-explicit-any
       try { setBonds(computeHBonds(atoms)) } catch { setBonds([]) }
+      try {
+        const st = assignSS(atoms); const ssOf = new Map(st.residues.map((r) => [r.key, r.ss])); const arr = st.residues
+        const first = new Set<string>(), last = new Set<string>()
+        arr.forEach((r, i) => { const pv = arr[i - 1], nx = arr[i + 1]; if (r.ss !== 'C') { if (!pv || pv.ss !== r.ss || pv.chain !== r.chain) first.add(r.key); if (!nx || nx.ss !== r.ss || nx.chain !== r.chain) last.add(r.key) } })
+        for (const a of model.selectedAtoms({}) as any[]) { // eslint-disable-line @typescript-eslint/no-explicit-any
+          const k = `${a.chain}:${a.resi}`, s = ssOf.get(k) ?? 'C'
+          a.ss = s === 'H' ? 'h' : s === 'E' ? 's' : 'c'; a.ssbegin = first.has(k); a.ssend = last.has(k)
+        }
+        const xs = atoms.map((a) => a.x), ys = atoms.map((a) => a.y), zs = atoms.map((a) => a.z)
+        const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), Math.max(...zs) - Math.min(...zs))
+        setStruct({ ...st, size })
+      } catch { setStruct(null) }
       setReady(true)
     })
     return () => { dead = true; try { view.current?.clear() } catch { /* ignore */ } view.current = null }
@@ -102,9 +119,11 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
   useEffect(() => { // (re)style whenever any display option changes
     const v = view.current; if (!ready || !v || !info) return
     v.removeAllSurfaces(); v.removeAllLabels(); v.removeAllShapes()
-    const cart = colorMode === 'rainbow' ? { color: 'spectrum' } : { colorfunc: (a: { b: number }) => plddtColor(a.b) }
+    const ssMap = new Map((struct?.residues ?? []).map((r) => [r.key, r.ss]))
+    const ssColor = (a: { chain: string; resi: number }) => SS_COLOR[ssMap.get(`${a.chain}:${a.resi}`) ?? 'C']
+    const cart = colorMode === 'rainbow' ? { color: 'spectrum' } : colorMode === 'structure' ? { colorfunc: ssColor } : { colorfunc: (a: { b: number }) => plddtColor(a.b) }
     v.setStyle({}, { cartoon: { ...cart, thickness: 0.4, arrows: true, opacity: mode === 'surface' ? 0.35 : 1 } })
-    if (mode === 'surface') v.addSurface('VDW', { opacity: 0.85, ...(colorMode === 'rainbow' ? { color: 'white' } : { colorfunc: (a: { b: number }) => plddtColor(a.b) }) }, {})
+    if (mode === 'surface') v.addSurface('VDW', { opacity: 0.85, ...(colorMode === 'rainbow' ? { color: 'white' } : colorMode === 'structure' ? { colorfunc: ssColor } : { colorfunc: (a: { b: number }) => plddtColor(a.b) }) }, {})
     if (shown.length) {
       if (atomsOn) { // ball-and-stick for the residues that make the bonds: grey carbon, blue N, red O
         const keys = new Set<string>(); for (const b of shown) { keys.add(`${b.donor.chain}:${b.donor.resi}`); keys.add(`${b.acceptor.chain}:${b.acceptor.resi}`) }
@@ -113,13 +132,14 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       }
       for (const b of shown) v.addCylinder({ start: { x: b.donor.x, y: b.donor.y, z: b.donor.z }, end: { x: b.acceptor.x, y: b.acceptor.y, z: b.acceptor.z }, radius: 0.1, fromCap: 1, toCap: 1, color: '#ffe14d', dashed: true, dashLength: 0.22, gapLength: 0.14 })
     }
+    if (selRes) { const [c, r] = selRes.split(':'); v.addStyle({ chain: c, resi: Number(r) }, { stick: { radius: 0.3, colorscheme: 'yellowCarbon' } }); v.addLabel(`${struct?.residues.find((x) => x.key === selRes)?.resn ?? ''} ${r}`, { position: { chain: c, resi: Number(r) }, backgroundColor: '#ffd23f', fontColor: '#111', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.95, showBackground: true, inFront: true }, { chain: c, resi: Number(r) }) }
     for (const x of VARIANTS[info.accession] ?? []) {
       v.addStyle({ resi: x.pos }, { stick: { radius: 0.28, colorscheme: 'magentaCarbon' } })
       v.addLabel(x.label, { position: { resi: x.pos }, backgroundColor: '#ff2d95', fontColor: 'white', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.9, showBackground: true, inFront: true }, { resi: x.pos })
     }
     v.resize(); v.zoomTo(); v.zoom(1.5); v.render(); v.spin(spin ? 'y' : false, 0.6)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, mode, spin, info, colorMode, atomsOn, bondKey])
+  }, [ready, mode, spin, info, colorMode, atomsOn, bondKey, struct, selRes])
 
   const variants = info ? VARIANTS[info.accession] : undefined
   return createPortal(
@@ -136,7 +156,11 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
           <div className="protein-controls">
             <button onClick={() => setMode(mode === 'cartoon' ? 'surface' : 'cartoon')}>{mode === 'cartoon' ? 'Show surface' : 'Show ribbon'}</button>
             <button onClick={() => setSpin(!spin)}>{spin ? 'Pause rotation' : 'Rotate'}</button>
-            <button onClick={() => setColorMode(colorMode === 'confidence' ? 'rainbow' : 'confidence')}>{colorMode === 'confidence' ? 'Rainbow colours' : 'Confidence colours'}</button>
+            <label className="protein-select">Colour by{' '}
+              <select value={colorMode} onChange={(e) => setColorMode(e.target.value as ColorMode)}>
+                <option value="confidence">Confidence</option><option value="structure">Structure (helix / sheet / loop)</option><option value="rainbow">Rainbow (chain order)</option>
+              </select>
+            </label>
             <label className="protein-select">Hydrogen bonds{' '}
               <select value={bondMode} onChange={(e) => setBondMode(e.target.value as BondMode)}>
                 <option value="off">Off</option><option value="backbone">Backbone</option><option value="all">All</option>
@@ -145,14 +169,32 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
             </label>
             {bondMode !== 'off' && <button onClick={() => setAtomsOn(!atomsOn)}>{atomsOn ? 'Hide atoms' : 'Show atoms'}</button>}
             <button onClick={() => { view.current?.resize(); view.current?.zoomTo(); view.current?.zoom(1.5); view.current?.render() }}>Reset view</button>
-            <span className="protein-legend">{colorMode === 'rainbow' ? <span>Rainbow runs from the start (blue) to the end (red) of the protein chain</span> : PLDDT.map(([, c, l]) => <span key={l}><i style={{ background: c }} />{l}</span>)}</span>
+            <span className="protein-legend">{colorMode === 'rainbow' ? <span>Rainbow runs from the start (blue) to the end (red) of the protein chain</span> : colorMode === 'structure' ? (['H', 'E', 'C'] as const).map((k) => <span key={k}><i style={{ background: SS_COLOR[k] }} />{SS_NAME[k]}</span>) : PLDDT.map(([, c, l]) => <span key={l}><i style={{ background: c }} />{l}</span>)}</span>
           </div>
+        )}
+        {info && struct && (
+          <section className="protein-levels" aria-label="Levels of protein structure">
+            <h3>Levels of protein structure</h3>
+            <p><strong>1. Primary — amino-acid sequence.</strong> {struct.summary.length} residues. Click a letter to find it in the 3D view.</p>
+            <div className="protein-seq" role="group" aria-label="Amino-acid sequence">
+              {struct.residues.map((r) => <button key={r.key} className={`seq-aa${selRes === r.key ? ' sel' : ''}`} style={{ color: SS_COLOR[r.ss] }} title={`${r.resn} ${r.resi} · ${SS_NAME[r.ss]} · confidence ${r.plddt.toFixed(0)}`} onClick={() => setSelRes(selRes === r.key ? null : r.key)}>{r.letter}</button>)}
+            </div>
+            <p><strong>2. Secondary — local shape.</strong> {Math.round(100 * struct.summary.helix)}% helix ({struct.summary.helices} {struct.summary.helices === 1 ? 'helix' : 'helices'}), {Math.round(100 * struct.summary.strand)}% β-strand ({struct.summary.strands} {struct.summary.strands === 1 ? 'strand' : 'strands'}), {Math.round(100 * struct.summary.coil)}% loop or coil. Letters above are coloured the same way. Estimated from backbone hydrogen bonds with a simplified DSSP method, so it can differ slightly from published assignments.</p>
+            <p><strong>3. Tertiary — overall 3D fold.</strong> This is the single folded chain shown above, about {struct.size.toFixed(0)} Å across{info.meanPlddt != null ? `, with mean prediction confidence ${info.meanPlddt.toFixed(0)} out of 100` : ''}. Parts with confidence below 70 (orange or yellow in the confidence colouring) may be flexible or unstructured.</p>
+            <p><strong>4. Quaternary — how chains assemble.</strong> Not shown: AlphaFold predicts one chain at a time.</p>
+            <p><strong>Fold family names</strong> (for example CATH or SCOP classes) are not given by AlphaFold. See them for this protein here:{' '}
+              <a href={`https://www.ebi.ac.uk/interpro/protein/UniProt/${info.accession}/`} target="_blank" rel="noreferrer">InterPro (domains and CATH-Gene3D)</a> ·{' '}
+              <a href={`https://alphafold.ebi.ac.uk/entry/${info.accession}`} target="_blank" rel="noreferrer">AlphaFold DB</a> ·{' '}
+              <a href={`https://www.uniprot.org/uniprotkb/${info.accession}`} target="_blank" rel="noreferrer">UniProt</a> ·{' '}
+              <a href={`https://www.ebi.ac.uk/pdbe/pdbe-kb/proteins/${info.accession}`} target="_blank" rel="noreferrer">PDBe-KB</a>
+            </p>
+          </section>
         )}
         {bondMode !== 'off' && <p className="protein-fn">{shown.length} hydrogen bonds shown (yellow dashes; {shown.filter((b) => b.kind === 'backbone').length} backbone, {shown.filter((b) => b.kind === 'side').length} side chain), only between well-predicted residues (confidence ≥ 70). They are estimated from the atom positions of a predicted structure, not measured.</p>}
         {info?.fn && <p className="protein-fn"><strong>What it does (UniProt):</strong> {info.fn.length > 380 ? info.fn.slice(0, 380).replace(/\s\S*$/, '') + '…' : info.fn}</p>}
         {variants && <p className="protein-fn">Pink sticks: well-known disease-linked variants ({variants.map((x) => x.label).join(', ')}).</p>}
         {context && <p className="protein-fn">{context}</p>}
-        <p className="caution">Illustration only. This is the AlphaFold-predicted shape of the protein this gene makes. It does not explain why this brain region has a gene signal, and it is not evidence of disease. Colour shows prediction confidence, not biology.</p>
+        <p className="caution">Illustration only. This is the AlphaFold-predicted shape of the protein this gene makes. It does not explain why this brain region has a gene signal, and it is not evidence of disease. Colours show prediction confidence or structure type, not biology.</p>
       </div>
     </div>,
     document.body,
