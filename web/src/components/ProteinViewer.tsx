@@ -50,6 +50,8 @@ async function loadInfo(gene: string, signal: AbortSignal): Promise<Info> {
   return { accession, protein, fn, pdbText, entry: m.entryId, meanPlddt: m.globalMetricValue ?? null }
 }
 
+// Larger proteins (with atoms and bonds drawn around them) need a wider view, or they run off the edge while rotating
+const fitZoom = (residues: number) => (residues <= 150 ? 1.4 : residues <= 400 ? 1.2 : 1.0)
 type Mode = 'cartoon' | 'surface'
 type BondMode = 'off' | 'backbone' | 'all' | 'variants'
 type ColorMode = 'confidence' | 'structure' | 'rainbow'
@@ -86,7 +88,7 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       const v = $3Dmol.createViewer(host.current, { backgroundColor: '#0b1215', antialias: true, id: 'protein-3d' })
       const model = v.addModel(info.pdbText, 'pdb'); view.current = v
       const atoms: Atom[] = model.selectedAtoms({}).map((a: any) => ({ serial: a.serial, chain: a.chain, resi: a.resi, resn: a.resn, name: a.atom, elem: a.elem, x: a.x, y: a.y, z: a.z, b: a.b })) // eslint-disable-line @typescript-eslint/no-explicit-any
-      try { setBonds(computeHBonds(atoms)) } catch { setBonds([]) }
+      try { const hb = computeHBonds(atoms); setBonds(hb); setAtomsOn(hb.length <= 400) } catch { setBonds([]) } // many bonds: start with atoms hidden so the fold stays visible
       try {
         const st = assignSS(atoms); const ssOf = new Map(st.residues.map((r) => [r.key, r.ss])); const arr = st.residues
         const first = new Set<string>(), last = new Set<string>()
@@ -137,7 +139,7 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       v.addStyle({ resi: x.pos }, { stick: { radius: 0.28, colorscheme: 'magentaCarbon' } })
       v.addLabel(x.label, { position: { resi: x.pos }, backgroundColor: '#ff2d95', fontColor: 'white', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.9, showBackground: true, inFront: true }, { resi: x.pos })
     }
-    v.resize(); v.zoomTo(); v.zoom(1.5); v.render(); v.spin(spin ? 'y' : false, 0.6)
+    v.resize(); v.zoomTo(); v.zoom(fitZoom(struct?.summary.length ?? 0)); v.render(); v.spin(spin ? 'y' : false, 0.6)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, mode, spin, info, colorMode, atomsOn, bondKey, struct, selRes])
 
@@ -168,7 +170,7 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
               </select>
             </label>
             {bondMode !== 'off' && <button onClick={() => setAtomsOn(!atomsOn)}>{atomsOn ? 'Hide atoms' : 'Show atoms'}</button>}
-            <button onClick={() => { view.current?.resize(); view.current?.zoomTo(); view.current?.zoom(1.5); view.current?.render() }}>Reset view</button>
+            <button onClick={() => { view.current?.resize(); view.current?.zoomTo(); view.current?.zoom(fitZoom(struct?.summary.length ?? 0)); view.current?.render() }}>Reset view</button>
             <span className="protein-legend">{colorMode === 'rainbow' ? <span>Rainbow runs from the start (blue) to the end (red) of the protein chain</span> : colorMode === 'structure' ? (['H', 'E', 'C'] as const).map((k) => <span key={k}><i style={{ background: SS_COLOR[k] }} />{SS_NAME[k]}</span>) : PLDDT.map(([, c, l]) => <span key={l}><i style={{ background: c }} />{l}</span>)}</span>
           </div>
         )}
