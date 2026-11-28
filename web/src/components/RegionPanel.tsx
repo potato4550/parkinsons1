@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { formatValue } from '../format'
 import { ProteinViewer } from './ProteinViewer'
-import type { RegionRecord, ScanEffectRegion } from '../types'
+import type { RegionGene, RegionRecord, ScanEffectRegion } from '../types'
 
 function NullSummary({ region }: { region: RegionRecord }) {
   const low = Math.min(region.observed_score, region.random_mean - 3 * region.random_std)
@@ -20,7 +20,7 @@ function NullSummary({ region }: { region: RegionRecord }) {
   )
 }
 
-export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onClose }: { scan?: ScanEffectRegion | null; pattern?: number; region: RegionRecord; diseaseName: string; threshold: number; onClose: () => void }) {
+export function RegionPanel({ scan, pattern, genes, region, diseaseName, threshold, onClose }: { scan?: ScanEffectRegion | null; pattern?: number; genes?: RegionGene[]; region: RegionRecord; diseaseName: string; threshold: number; onClose: () => void }) {
   const [showNull, setShowNull] = useState(false)
   const [showWhy, setShowWhy] = useState(false)
   const [protein, setProtein] = useState<{ gene: string; context: string } | null>(null)
@@ -64,7 +64,17 @@ export function RegionPanel({ scan, pattern, region, diseaseName, threshold, onC
             </ul>
           ) : <p className="caution">Region-level cell-type annotation is not assigned; disease-level results are available in the downloadable project data.</p>}
         </>
-      ) : <p className="caution">No gene-level interpretation was computed for this region. The project only builds detailed gene, pathway and cell-type interpretations for a small pre-chosen set of regions, and this one is not in it. The enrichment score above still applies; it just has no gene breakdown. Disease-level biology is in the downloadable project data.</p>}
+      ) : genes?.length ? (
+        <>
+          <p className="biology-rule">Candidate genes most expressed here</p>
+          <ul className="biology-list plain">
+            {genes.map((item) => (
+              <li key={item.gene}><strong>{item.gene}</strong><span>expression {formatValue(item.expression, 2)} <button className="protein-link" onClick={() => setProtein({ gene: item.gene, context: `${item.gene} is one of the ${diseaseName} genes most expressed in ${region.region_name} in healthy brains (expression ${formatValue(item.expression, 2)}, gene weight ${formatValue(item.weight, 2)}). This is expression-based, not a finding that it causes anything here.` })}>3D protein</button></span></li>
+            ))}
+          </ul>
+          <p className="caution">Expression-based list: these genes are higher in this region than in other regions in healthy brains, weighted by their link to {diseaseName}. Pathway and cell-type interpretation was not computed for this region. Candidates only, not proof of cause.</p>
+        </>
+      ) : <p className="caution">No gene-level interpretation was computed for this region. The enrichment score above still applies; it just has no gene breakdown.</p>}
       <details className="technical-details"><summary>Technical details</summary><div className="stat-grid"><span className="technical-label">Stage 7 · Spatial sensitivity</span><span className="technical-label">Independent validation data</span>
         <div><span>Enrichment Z-score</span><strong>{formatValue(region.z_score)}</strong></div><div><span>Adjusted p-value</span><strong>{formatValue(region.fdr_p, 4)}</strong></div><div><span>Observed score</span><strong>{formatValue(region.observed_score, 4)}</strong></div><div><span>Random expectation</span><strong>{formatValue(region.random_mean, 4)}</strong></div><div><span>Spatial robustness</span><strong>{formatValue(region.spatial_robustness, 4)}</strong></div><div><span>Genes represented</span><strong>{region.number_of_genes}</strong></div>
       </div></details>

@@ -167,7 +167,7 @@ export default function App() {
               <button key={region.region_id} onClick={() => selectRegion(region)}><span>{region.region_id}</span>{region.region_name}</button>
             ))}</div>
           )}
-          {selected && <RegionPanel scan={loaded.scan?.regions.find((r) => r.region_id === selected.region_id) ?? null} pattern={loaded.patterns?.patterns[diseaseId]?.[String(selected.region_id)]} region={selected} diseaseName={enrichment.disease_name} threshold={metadata.analysis.fdr_threshold} onClose={() => setSelected(null)} />}
+          {selected && <RegionPanel scan={loaded.scan?.regions.find((r) => r.region_id === selected.region_id) ?? null} pattern={loaded.patterns?.patterns[diseaseId]?.[String(selected.region_id)]} genes={loaded.regionGenes?.diseases[diseaseId]?.[String(selected.region_id)]} region={selected} diseaseName={enrichment.disease_name} threshold={metadata.analysis.fdr_threshold} onClose={() => setSelected(null)} />}
           {showGuide && !selected && <div className="explore-guide" role="dialog" aria-label="Explore the brain"><p className="eyebrow">Explore the brain</p><h2>Find the signal</h2><p>Rotate by dragging. Zoom with your scroll wheel or pinch. Hover over a region, then click it to see the evidence behind its signal.</p><button className="download-button" onClick={() => { window.localStorage.setItem('gene2brain-guide-seen', '1'); setShowGuide(false) }}>Got it</button></div>}
         </div>
       </section>
