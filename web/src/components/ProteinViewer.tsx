@@ -71,6 +71,8 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
   const [bonds, setBonds] = useState<HBond[]>([])
   const [struct, setStruct] = useState<{ residues: Residue[]; summary: Summary; size: number } | null>(null)
   const [selRes, setSelRes] = useState<string | null>(null)
+  const seqRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (selRes) seqRef.current?.querySelector(`[data-key="${selRes}"]`)?.scrollIntoView({ block: 'nearest' }) }, [selRes])
 
   useEffect(() => {
     const ac = new AbortController(); setInfo(null); setErr(null); setReady(false)
@@ -87,6 +89,7 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       host.current.innerHTML = ''
       const v = $3Dmol.createViewer(host.current, { backgroundColor: '#0b1215', antialias: true, id: 'protein-3d' })
       const model = v.addModel(info.pdbText, 'pdb'); view.current = v
+      v.setClickable({}, true, (a: any) => { if (a) setSelRes((cur) => (cur === `${a.chain}:${a.resi}` ? null : `${a.chain}:${a.resi}`)) }) // eslint-disable-line @typescript-eslint/no-explicit-any
       const atoms: Atom[] = model.selectedAtoms({}).map((a: any) => ({ serial: a.serial, chain: a.chain, resi: a.resi, resn: a.resn, name: a.atom, elem: a.elem, x: a.x, y: a.y, z: a.z, b: a.b })) // eslint-disable-line @typescript-eslint/no-explicit-any
       try { const hb = computeHBonds(atoms); setBonds(hb); setAtomsOn(hb.length <= 400) } catch { setBonds([]) } // many bonds: start with atoms hidden so the fold stays visible
       try {
@@ -134,7 +137,7 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
       }
       for (const b of shown) v.addCylinder({ start: { x: b.donor.x, y: b.donor.y, z: b.donor.z }, end: { x: b.acceptor.x, y: b.acceptor.y, z: b.acceptor.z }, radius: 0.1, fromCap: 1, toCap: 1, color: '#ffe14d', dashed: true, dashLength: 0.22, gapLength: 0.14 })
     }
-    if (selRes) { const [c, r] = selRes.split(':'); v.addStyle({ chain: c, resi: Number(r) }, { stick: { radius: 0.3, colorscheme: 'yellowCarbon' } }); v.addLabel(`${struct?.residues.find((x) => x.key === selRes)?.resn ?? ''} ${r}`, { position: { chain: c, resi: Number(r) }, backgroundColor: '#ffd23f', fontColor: '#111', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.95, showBackground: true, inFront: true }, { chain: c, resi: Number(r) }) }
+    if (selRes) { const [c, r] = selRes.split(':'); v.addStyle({ chain: c, resi: Number(r) }, { stick: { radius: 0.3, colorscheme: 'yellowCarbon' } }); v.addStyle({ chain: c, resi: Number(r), atom: 'CA' }, { sphere: { radius: 3, color: '#ffd23f', opacity: 1 } }); v.addLabel(`${struct?.residues.find((x) => x.key === selRes)?.resn ?? ''} ${r}`, { position: { chain: c, resi: Number(r) }, backgroundColor: '#ffd23f', fontColor: '#111', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.95, showBackground: true, inFront: true }, { chain: c, resi: Number(r) }) }
     for (const x of VARIANTS[info.accession] ?? []) {
       v.addStyle({ resi: x.pos }, { stick: { radius: 0.28, colorscheme: 'magentaCarbon' } })
       v.addLabel(x.label, { position: { resi: x.pos }, backgroundColor: '#ff2d95', fontColor: 'white', fontSize: 13, borderRadius: 4, backgroundOpacity: 0.9, showBackground: true, inFront: true }, { resi: x.pos })
@@ -143,14 +146,22 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, mode, spin, info, colorMode, atomsOn, bondKey, struct, selRes])
 
+  // Double-click the structure -> open the protein's UniProt entry (UniProt Consortium: EMBL-EBI, SIB, PIR): function, disease links, variants, references
+  useEffect(() => {
+    const el = host.current
+    if (!el || !info || !/^[A-Z0-9]{6,10}$/.test(info.accession)) return
+    const open = () => { window.open(`https://www.uniprot.org/uniprotkb/${encodeURIComponent(info.accession)}/entry`, '_blank', 'noopener,noreferrer') }
+    el.addEventListener('dblclick', open)
+    return () => el.removeEventListener('dblclick', open)
+  }, [info])
   const variants = info ? VARIANTS[info.accession] : undefined
   return createPortal(
     <div className="protein-overlay" role="dialog" aria-modal="true" aria-label={`3D protein structure for ${gene}`} onClick={onClose}>
       <div className="protein-window" onClick={(e) => e.stopPropagation()}>
-        <header><div><strong>{gene}</strong>{info?.protein && <span> · {info.protein}</span>}<div className="protein-sub">Predicted protein structure (AlphaFold){info ? ` · ${info.accession}` : ''}{info?.meanPlddt != null ? ` · mean confidence ${info.meanPlddt.toFixed(0)}` : ''}</div></div>
+        <header><div><strong>{gene}</strong>{info?.protein && <span> · {info.protein}</span>}<div className="protein-sub">Predicted protein structure (AlphaFold){info ? ` · ${info.accession}` : ''}{info?.meanPlddt != null ? ` · mean confidence ${info.meanPlddt.toFixed(0)}` : ''}{info ? ' · double-click the structure for its UniProt page' : ''}</div></div>
           <button onClick={onClose} aria-label="Close protein viewer">×</button></header>
         <div className="protein-stage">
-          <div ref={host} className="protein-canvas" />
+          <div ref={host} className="protein-canvas" title="Double-click to open this protein’s UniProt page" />
           {!info && !err && <p className="protein-msg" role="status">Loading structure for {gene}…</p>}
           {err && <p className="protein-msg" role="alert">{err}</p>}
         </div>
@@ -177,9 +188,9 @@ export function ProteinViewer({ gene, context, onClose }: { gene: string; contex
         {info && struct && (
           <section className="protein-levels" aria-label="Levels of protein structure">
             <h3>Levels of protein structure</h3>
-            <p><strong>1. Primary — amino-acid sequence.</strong> {struct.summary.length} residues. Click a letter to find it in the 3D view.</p>
-            <div className="protein-seq" role="group" aria-label="Amino-acid sequence">
-              {struct.residues.map((r) => <button key={r.key} className={`seq-aa${selRes === r.key ? ' sel' : ''}`} style={{ color: SS_COLOR[r.ss] }} title={`${r.resn} ${r.resi} · ${SS_NAME[r.ss]} · confidence ${r.plddt.toFixed(0)}`} onClick={() => setSelRes(selRes === r.key ? null : r.key)}>{r.letter}</button>)}
+            <p><strong>1. Primary — amino-acid sequence.</strong> {struct.summary.length} residues. Click a letter to find it in the 3D view (a yellow ball marks it), or click the structure to find its letter.</p>
+            <div className="protein-seq" ref={seqRef} role="group" aria-label="Amino-acid sequence">
+              {struct.residues.map((r) => <button key={r.key} data-key={r.key} className={`seq-aa${selRes === r.key ? ' sel' : ''}`} style={{ color: SS_COLOR[r.ss] }} title={`${r.resn} ${r.resi} · ${SS_NAME[r.ss]} · confidence ${r.plddt.toFixed(0)}`} onClick={() => setSelRes(selRes === r.key ? null : r.key)}>{r.letter}</button>)}
             </div>
             <p><strong>2. Secondary — local shape.</strong> {Math.round(100 * struct.summary.helix)}% helix ({struct.summary.helices} {struct.summary.helices === 1 ? 'helix' : 'helices'}), {Math.round(100 * struct.summary.strand)}% β-strand ({struct.summary.strands} {struct.summary.strands === 1 ? 'strand' : 'strands'}), {Math.round(100 * struct.summary.coil)}% loop or coil. Letters above are coloured the same way. Estimated from backbone hydrogen bonds with a simplified DSSP method, so it can differ slightly from published assignments.</p>
             <p><strong>3. Tertiary — overall 3D fold.</strong> This is the single folded chain shown above, about {struct.size.toFixed(0)} Å across{info.meanPlddt != null ? `, with mean prediction confidence ${info.meanPlddt.toFixed(0)} out of 100` : ''}. Parts with confidence below 70 (orange or yellow in the confidence colouring) may be flexible or unstructured.</p>
